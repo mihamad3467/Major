@@ -35,7 +35,7 @@ struct AgentsView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     CrownBrandMark(size: 18)
-                    Text("\(store.agents.count) وكيل جاهز")
+                    Text("\(store.agents.count) وكيل")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(store.activeTheme.text)
                     if store.isAdminMode {
@@ -44,6 +44,15 @@ struct AgentsView: View {
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Color.yellow.opacity(0.22))
                             .foregroundColor(.yellow)
+                            .clipShape(Capsule())
+                    }
+                    let mcpCount = store.mcpServers.filter { $0.isEnabled }.count
+                    if mcpCount > 0 {
+                        Text("🔌 \(mcpCount) MCP")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.green.opacity(0.2))
+                            .foregroundColor(.green)
                             .clipShape(Capsule())
                     }
                     Spacer()
@@ -113,7 +122,7 @@ struct AgentsView: View {
 
 struct ThinkingBubble: View {
     @EnvironmentObject var store: AppStore
-    let agentName: String
+    let onStop: () -> Void
     @State private var dotCount = 1
     let timer = Timer.publish(every: 0.45, on: .main, in: .common).autoconnect()
 
@@ -126,20 +135,19 @@ struct ThinkingBubble: View {
                 Text("جارِ التفكير" + String(repeating: ".", count: dotCount))
                     .font(.callout.weight(.medium))
                     .foregroundColor(store.activeTheme.text)
+                Button(action: onStop) {
+                    Image(systemName: "stop.circle.fill")
+                        .foregroundColor(.red)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(store.activeTheme.surface)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(store.activeTheme.accent.opacity(0.35), lineWidth: 1)
-            )
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(store.activeTheme.accent.opacity(0.35), lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 14))
             Spacer(minLength: 48)
         }
-        .onReceive(timer) { _ in
-            dotCount = (dotCount % 3) + 1
-        }
+        .onReceive(timer) { _ in dotCount = (dotCount % 3) + 1 }
     }
 }
 
@@ -149,12 +157,14 @@ struct AgentChatView: View {
 
     @State private var input = ""
     @State private var sending = false
+    @State private var activeTask: Task<Void, Never>?
     @State private var showConfig = false
     @State private var showFileImporter = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingAttachments: [AgentAttachment] = []
     @State private var webSearchOn = false
     @State private var copiedID: UUID?
+    @State private var showExportSheet = false
 
     private var agentIndex: Int? { store.agents.firstIndex(where: { $0.id == agentID }) }
     private var agent: AgentConfig { agentIndex.map { store.agents[$0] } ?? AgentRegistry.allDefaults[0] }
@@ -171,9 +181,12 @@ struct AgentChatView: View {
                                     Image(systemName: agent.icon).font(.largeTitle).foregroundColor(store.activeTheme.accent)
                                     Text(agent.name).font(.title3.weight(.bold)).foregroundColor(store.activeTheme.text)
                                     Text(agent.role).font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
-                                    Text(store.isAdminMode ? "👑 متعرف عليك كمشرف" : "👤 وضع المستخدم العادي")
+                                    Text(store.isAdminMode ? "👑 وضع المشرف مفعّل" : "👤 وضع المستخدم العادي")
                                         .font(.caption2.weight(.bold))
                                         .foregroundColor(store.isAdminMode ? .yellow : .secondary)
+                                    Text("اكتب /help لعرض الأوامر السريعة وأدوات MCP")
+                                        .font(.caption2)
+                                        .foregroundColor(store.activeTheme.accent)
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -234,7 +247,7 @@ struct AgentChatView: View {
                         }
 
                         if sending {
-                            ThinkingBubble(agentName: agent.name)
+                            ThinkingBubble(onStop: cancelActiveTask)
                                 .id("thinking_bubble")
                         }
                     }
@@ -246,12 +259,11 @@ struct AgentChatView: View {
                     }
                 }
                 .onChange(of: sending) { isSending in
-                    if isSending {
-                        withAnimation { proxy.scrollTo("thinking_bubble", anchor: .bottom) }
-                    }
+                    if isSending { withAnimation { proxy.scrollTo("thinking_bubble", anchor: .bottom) } }
                 }
             }
 
+            // Quick Skills + Slash Command Bar
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Button {
@@ -265,6 +277,18 @@ struct AgentChatView: View {
                             .foregroundColor(webSearchOn ? store.activeTheme.accent : .secondary)
                             .clipShape(Capsule())
                     }
+                    Button("/mcp") { input = "/mcp"; triggerSend() }
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(store.activeTheme.surface)
+                        .foregroundColor(.green)
+                        .clipShape(Capsule())
+                    Button("/status") { input = "/status"; triggerSend() }
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(store.activeTheme.surface)
+                        .foregroundColor(store.activeTheme.accent)
+                        .clipShape(Capsule())
                     ForEach(agent.skills, id: \.self) { sk in
                         Button("⚡ \(sk)") {
                             input = input.isEmpty ? sk : "\(input) — \(sk)"
@@ -289,9 +313,7 @@ struct AgentChatView: View {
                                 Image(systemName: att.isImage ? "photo.fill" : "doc.fill")
                                     .foregroundColor(store.activeTheme.accent)
                                 Text(att.fileName).font(.caption2).lineLimit(1)
-                                Button {
-                                    pendingAttachments.removeAll { $0.id == att.id }
-                                } label: {
+                                Button { pendingAttachments.removeAll { $0.id == att.id } } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                                 }
                             }
@@ -317,21 +339,17 @@ struct AgentChatView: View {
                         .foregroundColor(store.activeTheme.accent)
                         .frame(width: 34, height: 34)
                 }
-                TextField("اكتب أمرك لـ \(agent.name)...", text: $input, axis: .vertical)
+                TextField("اكتب أمرك أو /help...", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .padding(10)
                     .background(store.activeTheme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                Button { Task { await send() } } label: {
-                    if sending {
-                        ProgressView().tint(store.activeTheme.accent).frame(width: 36, height: 36)
-                    } else {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundColor(store.activeTheme.accent)
-                    }
+                Button(action: { sending ? cancelActiveTask() : triggerSend() }) {
+                    Image(systemName: sending ? "stop.circle.fill" : "arrow.up.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundColor(sending ? .red : store.activeTheme.accent)
                 }
-                .disabled(sending || (input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachments.isEmpty))
+                .disabled(!sending && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachments.isEmpty)
             }
             .padding(.horizontal)
             .padding(.vertical, 10)
@@ -343,12 +361,14 @@ struct AgentChatView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if !messages.isEmpty {
+                    Button { showExportSheet = true } label: {
+                        Image(systemName: "square.and.arrow.up").foregroundColor(store.activeTheme.accent)
+                    }
                     Button {
                         store.clearHistory(for: agentID)
                         store.haptic(.light)
                     } label: {
-                        Image(systemName: "trash")
-                            .foregroundColor(.secondary)
+                        Image(systemName: "trash").foregroundColor(.secondary)
                     }
                 }
                 Button {
@@ -361,9 +381,7 @@ struct AgentChatView: View {
                     Image(systemName: agent.isFavorite ? "star.fill" : "star")
                         .foregroundColor(agent.isFavorite ? .yellow : store.activeTheme.accent)
                 }
-                Button { showConfig = true } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
+                Button { showConfig = true } label: { Image(systemName: "slider.horizontal.3") }
             }
         }
         .onAppear { webSearchOn = store.globalWebSearch }
@@ -380,9 +398,8 @@ struct AgentChatView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { res in
             switch res {
             case .success(let url):
-                do {
-                    pendingAttachments.append(try AttachmentHelper.fromFileURL(url))
-                } catch {
+                do { pendingAttachments.append(try AttachmentHelper.fromFileURL(url)) }
+                catch {
                     var hist = messages
                     hist.append(AgentMessage(role: "error", text: "خطأ قراءة الملف: \(error.localizedDescription)"))
                     store.agentHistories[agentID] = hist
@@ -398,6 +415,37 @@ struct AgentChatView: View {
                 AgentConfigSheet(agent: $store.agents[idx]) { store.persist() }
             }
         }
+        .sheet(isPresented: $showExportSheet) {
+            NavigationStack {
+                ScrollView {
+                    Text(store.exportChatText(for: agentID))
+                        .font(.caption.monospaced())
+                        .padding()
+                        .textSelection(.enabled)
+                }
+                .navigationTitle("تصدير المحادثة")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("نسخ الكل") {
+                            UIPasteboard.general.string = store.exportChatText(for: agentID)
+                            store.haptic(.medium)
+                            showExportSheet = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func cancelActiveTask() {
+        activeTask?.cancel()
+        activeTask = nil
+        sending = false
+        store.recordAudit("تم إيقاف المهمة (Kill Switch) في \(agent.name)")
+    }
+
+    private func triggerSend() {
+        activeTask = Task { await send() }
     }
 
     private func send() async {
@@ -407,7 +455,6 @@ struct AgentChatView: View {
 
         input = ""
         pendingAttachments = []
-        sending = true
         store.haptic(.light)
 
         var hist = messages
@@ -415,6 +462,33 @@ struct AgentChatView: View {
         store.agentHistories[agentID] = hist
         store.persist()
 
+        // 1) Local instant slash commands (/help, /status, /mcp, /base64, /sha256, /diff)
+        if let localOut = store.handleLocalSlashCommand(prompt) {
+            hist.append(AgentMessage(role: "model", text: localOut, modelUsed: "local-tool"))
+            store.agentHistories[agentID] = hist
+            store.recordAudit("أمر محلي: \(prompt.prefix(40))")
+            return
+        }
+
+        sending = true
+
+        // 2) Real MCP Tool Execution: /call <tool_name> <json_args>
+        if prompt.lowercased().hasPrefix("/call ") {
+            let rest = String(prompt.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            let pieces = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            let toolName = pieces.first ?? ""
+            let jsonArgs = pieces.count > 1 ? pieces[1] : "{}"
+            let out = await store.runMCPTool(named: toolName, jsonArgs: jsonArgs)
+            if !Task.isCancelled {
+                hist.append(AgentMessage(role: "model", text: out, modelUsed: "MCP"))
+                store.agentHistories[agentID] = hist
+                store.persist()
+            }
+            sending = false
+            return
+        }
+
+        // 3) Real Gemini API Call
         let start = Date()
         do {
             let roleAwareAgent = store.agentWithIdentity(agent)
@@ -426,11 +500,16 @@ struct AgentChatView: View {
                 attachments: atts,
                 enableSearch: webSearchOn
             )
-            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(start))
-            hist.append(AgentMessage(role: "model", text: res.text, modelUsed: "\(res.model) • \(elapsed)", sources: res.sources))
-            store.haptic(.medium)
+            if !Task.isCancelled {
+                let elapsed = String(format: "%.1fs", Date().timeIntervalSince(start))
+                hist.append(AgentMessage(role: "model", text: res.text, modelUsed: "\(res.model) • \(elapsed)", sources: res.sources))
+                store.recordAudit("رد \(agent.name) عبر \(res.model)")
+                store.haptic(.medium)
+            }
         } catch {
-            hist.append(AgentMessage(role: "error", text: error.localizedDescription))
+            if !Task.isCancelled {
+                hist.append(AgentMessage(role: "error", text: error.localizedDescription))
+            }
         }
         store.agentHistories[agentID] = hist
         store.persist()
@@ -458,11 +537,7 @@ struct AgentConfigSheet: View {
                 }
             }
             .navigationTitle(agent.name)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("حفظ") { onSave(); dismiss() }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("حفظ") { onSave(); dismiss() } } }
         }
     }
 }
