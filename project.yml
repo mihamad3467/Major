@@ -1,0 +1,41 @@
+name: MajorHackPanel
+options:
+  bundleIdPrefix: com.major.hackpanel
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    DEVELOPMENT_TEAM: ""
+targets:
+  MajorHackPanel:
+    type: application
+    platform: iOS
+    sources:
+      - path: MajorHackPanel
+        excludes:
+          - Tests/**
+    info:
+      path: MajorHackPanel/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.major.hackpanel
+        PRODUCT_NAME: MajorHackPanel
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        GENERATE_INFOPLIST_FILE: "NO"
+  MajorHackPanelTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MajorHackPanel/Tests
+    dependencies:
+      - target: MajorHackPanel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.major.hackpanel.tests
+        GENERATE_INFOPLIST_FILE: "YES"

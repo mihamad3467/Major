@@ -1,0 +1,38 @@
+workflows:
+  major-hack-panel-ipa:
+    name: Build MAJOR HACK PANEL v2.0 Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+      - name: Generate Xcode Project
+        script: |
+          xcodegen generate --spec project.yml
+      - name: Build Unsigned iOS App (ARM64)
+        script: |
+          xcodebuild clean build \
+            -project MajorHackPanel.xcodeproj \
+            -scheme MajorHackPanel \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$CM_BUILD_DIR/build_out"
+      - name: Package Unsigned IPA
+        script: |
+          mkdir -p "$CM_BUILD_DIR/Payload"
+          cp -R "$CM_BUILD_DIR/build_out/MajorHackPanel.app" "$CM_BUILD_DIR/Payload/"
+          cd "$CM_BUILD_DIR"
+          zip -r9 "MAJOR_HACK_PANEL_v2.0_unsigned.ipa" Payload
+          ls -lh "MAJOR_HACK_PANEL_v2.0_unsigned.ipa"
+    artifacts:
+      - MAJOR_HACK_PANEL_v2.0_unsigned.ipa
+      - build_out/*.app
