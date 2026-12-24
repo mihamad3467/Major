@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct AgentsView: View {
     @EnvironmentObject var store: AppStore
@@ -32,11 +33,19 @@ struct AgentsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     CrownBrandMark(size: 18)
                     Text("\(store.agents.count) وكيل جاهز")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(store.activeTheme.text)
+                    if store.isAdminMode {
+                        Text("👑 مشرف")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.yellow.opacity(0.22))
+                            .foregroundColor(.yellow)
+                            .clipShape(Capsule())
+                    }
                     Spacer()
                     Text(store.globalModel)
                         .font(.caption2.monospaced())
@@ -50,12 +59,15 @@ struct AgentsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(categories, id: \.self) { cat in
-                            Button(cat) { selectedCategory = cat }
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(selectedCategory == cat ? store.activeTheme.accent : store.activeTheme.surface)
-                                .foregroundColor(selectedCategory == cat ? .black : store.activeTheme.text)
-                                .clipShape(Capsule())
+                            Button(cat) {
+                                selectedCategory = cat
+                                store.haptic(.light)
+                            }
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(selectedCategory == cat ? store.activeTheme.accent : store.activeTheme.surface)
+                            .foregroundColor(selectedCategory == cat ? .black : store.activeTheme.text)
+                            .clipShape(Capsule())
                         }
                     }
                     .padding(.horizontal)
@@ -99,6 +111,38 @@ struct AgentsView: View {
     }
 }
 
+struct ThinkingBubble: View {
+    @EnvironmentObject var store: AppStore
+    let agentName: String
+    @State private var dotCount = 1
+    let timer = Timer.publish(every: 0.45, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(store.activeTheme.accent)
+                    .scaleEffect(0.85)
+                Text("جارِ التفكير" + String(repeating: ".", count: dotCount))
+                    .font(.callout.weight(.medium))
+                    .foregroundColor(store.activeTheme.text)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(store.activeTheme.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(store.activeTheme.accent.opacity(0.35), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            Spacer(minLength: 48)
+        }
+        .onReceive(timer) { _ in
+            dotCount = (dotCount % 3) + 1
+        }
+    }
+}
+
 struct AgentChatView: View {
     @EnvironmentObject var store: AppStore
     let agentID: String
@@ -109,7 +153,8 @@ struct AgentChatView: View {
     @State private var showFileImporter = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingAttachments: [AgentAttachment] = []
-    @State private var webSearchOn = true
+    @State private var webSearchOn = false
+    @State private var copiedID: UUID?
 
     private var agentIndex: Int? { store.agents.firstIndex(where: { $0.id == agentID }) }
     private var agent: AgentConfig { agentIndex.map { store.agents[$0] } ?? AgentRegistry.allDefaults[0] }
@@ -120,15 +165,15 @@ struct AgentChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        if messages.isEmpty {
+                        if messages.isEmpty && !sending {
                             GlassCard {
                                 VStack(spacing: 8) {
                                     Image(systemName: agent.icon).font(.largeTitle).foregroundColor(store.activeTheme.accent)
                                     Text(agent.name).font(.title3.weight(.bold)).foregroundColor(store.activeTheme.text)
                                     Text(agent.role).font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
-                                    Text("\(agent.category) • \(agent.model)")
-                                        .font(.caption2.monospaced())
-                                        .foregroundColor(store.activeTheme.accent)
+                                    Text(store.isAdminMode ? "👑 متعرف عليك كمشرف" : "👤 وضع المستخدم العادي")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(store.isAdminMode ? .yellow : .secondary)
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -160,8 +205,24 @@ struct AgentChatView: View {
                                             }
                                         }
                                     }
-                                    if !msg.modelUsed.isEmpty {
-                                        Text(msg.modelUsed).font(.caption2.monospaced()).foregroundColor(.secondary)
+                                    HStack(spacing: 10) {
+                                        if !msg.modelUsed.isEmpty {
+                                            Text(msg.modelUsed).font(.caption2.monospaced()).foregroundColor(.secondary)
+                                        }
+                                        if msg.role == "model" {
+                                            Button {
+                                                UIPasteboard.general.string = msg.text
+                                                copiedID = msg.id
+                                                store.haptic(.light)
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                                    if copiedID == msg.id { copiedID = nil }
+                                                }
+                                            } label: {
+                                                Label(copiedID == msg.id ? "تم النسخ" : "نسخ", systemImage: copiedID == msg.id ? "checkmark" : "doc.on.doc")
+                                                    .font(.caption2)
+                                                    .foregroundColor(copiedID == msg.id ? .green : store.activeTheme.accent)
+                                            }
+                                        }
                                     }
                                 }
                                 .padding(12)
@@ -171,6 +232,11 @@ struct AgentChatView: View {
                             }
                             .id(msg.id)
                         }
+
+                        if sending {
+                            ThinkingBubble(agentName: agent.name)
+                                .id("thinking_bubble")
+                        }
                     }
                     .padding()
                 }
@@ -179,11 +245,19 @@ struct AgentChatView: View {
                         withAnimation { proxy.scrollTo(last, anchor: .bottom) }
                     }
                 }
+                .onChange(of: sending) { isSending in
+                    if isSending {
+                        withAnimation { proxy.scrollTo("thinking_bubble", anchor: .bottom) }
+                    }
+                }
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    Button { webSearchOn.toggle() } label: {
+                    Button {
+                        webSearchOn.toggle()
+                        store.haptic(.light)
+                    } label: {
                         Label(webSearchOn ? "بحث ويب: مفعل" : "بحث ويب: مغلق", systemImage: "globe")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -194,6 +268,7 @@ struct AgentChatView: View {
                     ForEach(agent.skills, id: \.self) { sk in
                         Button("⚡ \(sk)") {
                             input = input.isEmpty ? sk : "\(input) — \(sk)"
+                            store.haptic(.light)
                         }
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -267,10 +342,20 @@ struct AgentChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if !messages.isEmpty {
+                    Button {
+                        store.clearHistory(for: agentID)
+                        store.haptic(.light)
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundColor(.secondary)
+                    }
+                }
                 Button {
                     if let idx = agentIndex {
                         store.agents[idx].isFavorite.toggle()
                         store.persist()
+                        store.haptic(.light)
                     }
                 } label: {
                     Image(systemName: agent.isFavorite ? "star.fill" : "star")
@@ -323,22 +408,27 @@ struct AgentChatView: View {
         input = ""
         pendingAttachments = []
         sending = true
+        store.haptic(.light)
 
         var hist = messages
         hist.append(AgentMessage(role: "user", text: prompt.isEmpty ? "تحليل المرفقات" : prompt, attachmentNames: atts.map { $0.fileName }))
         store.agentHistories[agentID] = hist
         store.persist()
 
+        let start = Date()
         do {
+            let roleAwareAgent = store.agentWithIdentity(agent)
             let res = try await store.gemini.generate(
                 apiKey: store.currentAPIKey(),
-                agent: agent,
+                agent: roleAwareAgent,
                 history: hist.dropLast(),
                 userPrompt: prompt,
                 attachments: atts,
                 enableSearch: webSearchOn
             )
-            hist.append(AgentMessage(role: "model", text: res.text, modelUsed: res.model, sources: res.sources))
+            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(start))
+            hist.append(AgentMessage(role: "model", text: res.text, modelUsed: "\(res.model) • \(elapsed)", sources: res.sources))
+            store.haptic(.medium)
         } catch {
             hist.append(AgentMessage(role: "error", text: error.localizedDescription))
         }
