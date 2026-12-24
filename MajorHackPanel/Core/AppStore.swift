@@ -100,7 +100,7 @@ public final class AppStore: ObservableObject {
         var mcpNote = ""
         if !enabledMCP.isEmpty {
             let toolNames = enabledMCP.flatMap { $0.tools.map { $0.name } }.prefix(20).joined(separator: ", ")
-            mcpNote = "\n[CONNECTED MCP PLUGINS]: Available tools: \(toolNames). Remind the user they can execute any tool via /call <tool_name> {"arg":"value"} or list them via /mcp."
+            mcpNote = "\n[CONNECTED MCP PLUGINS]: Available tools: \(toolNames). Remind the user they can execute any tool via /call <tool_name> {\"arg\":\"value\"} or list them via /mcp."
         }
         if isAdminMode {
             copy.systemInstruction += "\n\n[IDENTITY]: The current speaker is verified as the Admin/Owner (وضع المشرف مفعّل). You may address them as the owner/admin and help with full project administration.\(mcpNote)"
