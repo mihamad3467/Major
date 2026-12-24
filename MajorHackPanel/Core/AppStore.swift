@@ -255,7 +255,7 @@ public final class AppStore: ObservableObject {
         guard mcpServers.indices.contains(index) else { return }
         let srv = mcpServers[index]
         do {
-            let tools = try await mcpClient.initializeAndListTools(server: srv)
+            let tools = try await mcpClient.discoverTools(server: srv)
             mcpServers[index].tools = tools
             mcpServers[index].lastStatus = "متصل • \(tools.count) أداة"
             recordAudit("فحص MCP: \(srv.name) (\(tools.count) أداة)")
