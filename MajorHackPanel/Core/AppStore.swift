@@ -26,7 +26,7 @@ public final class AppStore: ObservableObject {
         let loadedModel = ud.string(forKey: "mhp2_global_model") ?? AgentRegistry.defaultModel
         let cleanModel = (loadedModel == "gemini-2.5-flash" || loadedModel.isEmpty) ? AgentRegistry.defaultModel : loadedModel
         self.globalModel = cleanModel
-        self.globalWebSearch = ud.object(forKey: "mhp2_global_search") as? Bool ?? true
+        self.globalWebSearch = ud.object(forKey: "mhp2_global_search") as? Bool ?? false
 
         var loadedAgents = Self.load("mhp2_agents", default: AgentRegistry.allDefaults)
         if loadedAgents.count < AgentRegistry.allDefaults.count {
