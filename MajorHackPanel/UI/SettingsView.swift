@@ -9,10 +9,16 @@ struct SettingsView: View {
     @State private var liveModels: [String] = []
     @State private var loadingModels = false
 
+    // MCP / Plugins form
+    @State private var mcpName = ""
+    @State private var mcpURL = ""
+    @State private var mcpToken = ""
+    @State private var syncingMCPID: UUID?
+
     var body: some View {
         NavigationStack {
             List {
-                // Admin Mode Section
+                // 1) Admin Mode (MAJOR11)
                 Section("وضع المشرف (Admin Mode)") {
                     HStack {
                         Text("الحالة الحالية")
@@ -33,7 +39,7 @@ struct SettingsView: View {
                         Button("تفعيل وضع المشرف") {
                             if store.verifyAdminCode(adminCodeInput) {
                                 adminCodeInput = ""
-                                status = "تم تفعيل وضع المشرف بنجاح — الآن كل الوكلاء يعرفونك كالمشرف!"
+                                status = "تم تفعيل وضع المشرف بنجاح!"
                             } else {
                                 status = "رمز المشرف غير صحيح."
                             }
@@ -42,6 +48,83 @@ struct SettingsView: View {
                     }
                 }
 
+                // 2) Real Plugins / MCP Servers (Cloudflare, GitHub, Custom HTTPS)
+                Section("إضافات وخوادم MCP (Plugins)") {
+                    TextField("اسم الخادم (مثال: Cloudflare MCP)", text: $mcpName)
+                    TextField("https://your-worker.workers.dev/mcp", text: $mcpURL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    SecureField("Bearer Token اختياري (يُحفظ في Keychain)", text: $mcpToken)
+                    Button("إضافة وفحص الخادم") {
+                        let cleanName = mcpName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let cleanURL = mcpURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanName.isEmpty, cleanURL.hasPrefix("http") else {
+                            status = "أدخل اسماً ورابط HTTP/HTTPS صالحاً لخادم MCP."
+                            return
+                        }
+                        let newSrv = MCPServerConfig(name: cleanName, urlString: cleanURL)
+                        store.mcpClient.saveToken(mcpToken, for: newSrv.id)
+                        store.mcpServers.append(newSrv)
+                        let idx = store.mcpServers.count - 1
+                        mcpName = ""; mcpURL = ""; mcpToken = ""
+                        store.persist()
+                        Task {
+                            syncingMCPID = newSrv.id
+                            await store.syncMCPServer(at: idx)
+                            syncingMCPID = nil
+                            status = store.mcpServers[idx].lastStatus
+                        }
+                    }
+                    .foregroundColor(store.activeTheme.accent)
+
+                    ForEach(store.mcpServers.indices, id: \.self) { i in
+                        let srv = store.mcpServers[i]
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Toggle(isOn: Binding(
+                                    get: { store.mcpServers[i].isEnabled },
+                                    set: { store.mcpServers[i].isEnabled = $0; store.persist() }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(srv.name).font(.headline).foregroundColor(store.activeTheme.text)
+                                        Text(srv.urlString).font(.caption2.monospaced()).foregroundColor(.secondary).lineLimit(1)
+                                    }
+                                }
+                                .tint(store.activeTheme.accent)
+                            }
+                            HStack(spacing: 12) {
+                                Text(srv.lastStatus)
+                                    .font(.caption2)
+                                    .foregroundColor(srv.tools.isEmpty ? .orange : .green)
+                                Spacer()
+                                Button {
+                                    Task {
+                                        syncingMCPID = srv.id
+                                        await store.syncMCPServer(at: i)
+                                        syncingMCPID = nil
+                                    }
+                                } label: {
+                                    if syncingMCPID == srv.id { ProgressView().scaleEffect(0.75) }
+                                    else { Text("فحص الأدوات").font(.caption2.weight(.bold)).foregroundColor(store.activeTheme.accent) }
+                                }
+                                Button("حذف", role: .destructive) {
+                                    store.mcpClient.deleteToken(for: srv.id)
+                                    store.mcpServers.remove(at: i)
+                                    store.persist()
+                                }
+                                .font(.caption2.weight(.bold))
+                            }
+                            if !srv.tools.isEmpty {
+                                Text("الأدوات: " + srv.tools.prefix(8).map { $0.name }.joined(separator: "، "))
+                                    .font(.caption2.monospaced())
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                // 3) Gemini API Key (Keychain)
                 Section("Google Gemini API (مخزّن في Keychain)") {
                     HStack {
                         Text("الحالة")
@@ -59,6 +142,7 @@ struct SettingsView: View {
                     .foregroundColor(store.activeTheme.accent)
                 }
 
+                // 4) Default Model for all 108 Agents
                 Section("النموذج الافتراضي لجميع الـ 108 وكيل") {
                     TextField("gemini-3.5-flash-lite", text: $modelInput)
                         .autocapitalization(.none)
@@ -68,16 +152,13 @@ struct SettingsView: View {
                         status = "تم تحديث جميع الـ 108 وكيل إلى: \(modelInput)"
                     }
                     .foregroundColor(store.activeTheme.accent)
-
                     Button {
                         Task {
                             loadingModels = true
                             do {
                                 liveModels = try await store.gemini.listModels(apiKey: store.currentAPIKey())
                                 status = "تم جلب \(liveModels.count) نموذج متاح من Google!"
-                            } catch {
-                                status = error.localizedDescription
-                            }
+                            } catch { status = error.localizedDescription }
                             loadingModels = false
                         }
                     } label: {
@@ -86,7 +167,6 @@ struct SettingsView: View {
                             if loadingModels { Spacer(); ProgressView() }
                         }
                     }
-
                     if !liveModels.isEmpty {
                         ForEach(liveModels, id: \.self) { m in
                             Button {
@@ -106,13 +186,21 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("البحث والمحادثات") {
-                    Toggle("تفعيل بحث Google داخل الوكلاء افتراضياً", isOn: $store.globalWebSearch)
+                // 5) Search & Audit Trail
+                Section("البحث والسجل المشترك (Audit Trail)") {
+                    Toggle("تفعيل بحث Google افتراضياً", isOn: $store.globalWebSearch)
                         .tint(store.activeTheme.accent)
                         .onChange(of: store.globalWebSearch) { _ in store.persist() }
                     Button("مسح جميع سجلّات المحادثات", role: .destructive) {
                         store.clearAllHistories()
                         status = "تم مسح جميع المحادثات."
+                    }
+                    if !store.auditTrail.isEmpty {
+                        DisclosureGroup("عرض آخر \(min(store.auditTrail.count, 15)) عملية") {
+                            ForEach(store.auditTrail.prefix(15), id: \.self) { line in
+                                Text(line).font(.caption2.monospaced()).foregroundColor(.secondary)
+                            }
+                        }
                     }
                 }
 
