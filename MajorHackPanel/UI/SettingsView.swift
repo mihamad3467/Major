@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @State private var apiKeyInput = ""
     @State private var modelInput = ""
+    @State private var adminCodeInput = ""
     @State private var status = ""
     @State private var liveModels: [String] = []
     @State private var loadingModels = false
@@ -11,6 +12,36 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                // Admin Mode Section
+                Section("وضع المشرف (Admin Mode)") {
+                    HStack {
+                        Text("الحالة الحالية")
+                        Spacer()
+                        Text(store.isAdminMode ? "👑 مشرف مفعّل" : "👤 مستخدم عادي")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(store.isAdminMode ? .yellow : .secondary)
+                    }
+                    if store.isAdminMode {
+                        Button("قفل وضع المشرف والعودة لمستخدم عادي", role: .destructive) {
+                            store.exitAdminMode()
+                            status = "تم قفل وضع المشرف."
+                        }
+                    } else {
+                        SecureField("أدخل رمز المشرف", text: $adminCodeInput)
+                            .autocapitalization(.allCharacters)
+                            .disableAutocorrection(true)
+                        Button("تفعيل وضع المشرف") {
+                            if store.verifyAdminCode(adminCodeInput) {
+                                adminCodeInput = ""
+                                status = "تم تفعيل وضع المشرف بنجاح — الآن كل الوكلاء يعرفونك كالمشرف!"
+                            } else {
+                                status = "رمز المشرف غير صحيح."
+                            }
+                        }
+                        .foregroundColor(store.activeTheme.accent)
+                    }
+                }
+
                 Section("Google Gemini API (مخزّن في Keychain)") {
                     HStack {
                         Text("الحالة")
