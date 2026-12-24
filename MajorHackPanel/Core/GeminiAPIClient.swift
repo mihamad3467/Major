@@ -27,8 +27,11 @@ public enum GeminiAPIError: LocalizedError {
         case .invalidURL:
             return "اسم النموذج أو الرابط غير صالح."
         case .httpError(let code, let body):
+            if code == 429 {
+                return "تجاوز الحد (HTTP 429) على جميع النماذج المتاحة. عطّل «بحث ويب» وجرّب مجدداً أو تحقق من حصة Google AI Studio."
+            }
             if code == 404 {
-                return "النموذج غير متاح (HTTP 404). افتح الإعدادات ← «تحديث النماذج» واختر نموذجاً متاحاً مثل gemini-3.5-flash-lite ثم اضغط «تطبيق على جميع الوكلاء»."
+                return "النموذج غير متاح (HTTP 404). افتح الإعدادات ← «تحديث النماذج»."
             }
             return "خطأ Gemini API (HTTP \(code)): \(body.prefix(240))"
         case .emptyResponse:
@@ -42,6 +45,7 @@ public enum GeminiAPIError: LocalizedError {
 public final class GeminiAPIClient {
     private let session: URLSession
     private let baseURL = "https://generativelanguage.googleapis.com/v1beta"
+    private let fallbackModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
 
     public init(timeout: TimeInterval = 45) {
         let cfg = URLSessionConfiguration.default
@@ -90,8 +94,51 @@ public final class GeminiAPIClient {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { throw GeminiAPIError.missingAPIKey }
 
-        let safeModel = agent.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: "\(baseURL)/models/\(safeModel):generateContent") else {
+        // Build candidate model list starting with agent's chosen model, then automatic fallbacks
+        let primary = agent.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidates: [String] = []
+        if !primary.isEmpty { candidates.append(primary) }
+        for m in fallbackModels where !candidates.contains(m) {
+            candidates.append(m)
+        }
+
+        // First try without google_search if search fails with 429 on free tier
+        let searchAttempts: [Bool] = enableSearch ? [true, false] : [false]
+        var lastError: Error = GeminiAPIError.emptyResponse
+
+        for useSearch in searchAttempts {
+            for model in candidates {
+                do {
+                    return try await singleRequest(
+                        apiKey: trimmedKey,
+                        model: model,
+                        agent: agent,
+                        history: history,
+                        userPrompt: userPrompt,
+                        attachments: attachments,
+                        useSearch: useSearch
+                    )
+                } catch GeminiAPIError.httpError(let code, let body) where code == 404 || code == 429 {
+                    lastError = GeminiAPIError.httpError(code, body)
+                    continue
+                } catch {
+                    throw error
+                }
+            }
+        }
+        throw lastError
+    }
+
+    private func singleRequest(
+        apiKey: String,
+        model: String,
+        agent: AgentConfig,
+        history: [AgentMessage],
+        userPrompt: String,
+        attachments: [AgentAttachment],
+        useSearch: Bool
+    ) async throws -> GeminiResponse {
+        guard let url = URL(string: "\(baseURL)/models/\(model):generateContent") else {
             throw GeminiAPIError.invalidURL
         }
 
@@ -138,14 +185,14 @@ public final class GeminiAPIClient {
             ]
         ]
 
-        if enableSearch {
+        if useSearch {
             payload["tools"] = [["google_search": [String: Any]()]]
         }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {
@@ -186,7 +233,7 @@ public final class GeminiAPIClient {
                     links.append(GroundingLink(title: chunk.web?.title ?? uri, url: uri))
                 }
             }
-            return GeminiResponse(text: text, model: safeModel, sources: Array(links.prefix(6)), usage: env.usageMetadata)
+            return GeminiResponse(text: text, model: model, sources: Array(links.prefix(6)), usage: env.usageMetadata)
         } catch let e as GeminiAPIError {
             throw e
         } catch {
