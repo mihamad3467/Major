@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var apiKeyInput = ""
     @State private var modelInput = ""
     @State private var adminCodeInput = ""
+    @State private var memoryInput = ""
     @State private var status = ""
     @State private var liveModels: [String] = []
     @State private var loadingModels = false
@@ -48,7 +49,36 @@ struct SettingsView: View {
                     }
                 }
 
-                // 2) Real Plugins / MCP Servers (Cloudflare, GitHub, Custom HTTPS)
+                // 2) Smart Memory & Response Style
+                Section("الذاكرة الذكية وأسلوب الرد") {
+                    Picker("أسلوب الرد الافتراضي", selection: $store.responseStyle) {
+                        ForEach(AppStore.responseStyles, id: \.self) { st in
+                            Text(st).tag(st)
+                        }
+                    }
+                    .onChange(of: store.responseStyle) { _ in store.persist() }
+
+                    HStack {
+                        TextField("أضف معلومة يتذكرها جميع الوكلاء...", text: $memoryInput)
+                        Button("حفظ") {
+                            store.addSmartMemory(memoryInput)
+                            memoryInput = ""
+                            status = "تم الحفظ في الذاكرة الذكية."
+                        }
+                        .foregroundColor(store.activeTheme.accent)
+                    }
+
+                    if !store.smartMemories.isEmpty {
+                        ForEach(store.smartMemories, id: \.self) { m in
+                            Text("🧠 \(m)")
+                                .font(.caption)
+                                .foregroundColor(store.activeTheme.text)
+                        }
+                        .onDelete(perform: store.removeSmartMemory)
+                    }
+                }
+
+                // 3) Real Plugins / MCP Servers (Cloudflare, GitHub, Custom HTTPS)
                 Section("إضافات وخوادم MCP (Plugins)") {
                     TextField("اسم الخادم (مثال: Cloudflare MCP)", text: $mcpName)
                     TextField("https://your-worker.workers.dev/mcp", text: $mcpURL)
@@ -124,7 +154,7 @@ struct SettingsView: View {
                     }
                 }
 
-                // 3) Gemini API Key (Keychain)
+                // 4) Gemini API Key (Keychain)
                 Section("Google Gemini API (مخزّن في Keychain)") {
                     HStack {
                         Text("الحالة")
@@ -142,40 +172,42 @@ struct SettingsView: View {
                     .foregroundColor(store.activeTheme.accent)
                 }
 
-                // 4) Default Model for all 108 Agents
-                Section("النموذج الافتراضي لجميع الـ 108 وكيل") {
+                // 5) Global Model Switcher
+                Section("الموديل العام لجميع الوكلاء (\(store.agents.count))") {
                     TextField("gemini-3.5-flash-lite", text: $modelInput)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
-                    Button("تطبيق هذا النموذج على جميع الوكلاء") {
-                        store.applyModelToAllAgents(modelInput)
-                        status = "تم تحديث جميع الـ 108 وكيل إلى: \(modelInput)"
+                    Button("تطبيق الموديل على جميع الوكلاء") {
+                        store.applyGlobalModel(modelInput)
+                        status = "تم تطبيق \(store.globalModel) على \(store.agents.count) وكيل."
                     }
                     .foregroundColor(store.activeTheme.accent)
                     Button {
+                        loadingModels = true
                         Task {
-                            loadingModels = true
                             do {
                                 liveModels = try await store.gemini.listModels(apiKey: store.currentAPIKey())
-                                status = "تم جلب \(liveModels.count) نموذج متاح من Google!"
-                            } catch { status = error.localizedDescription }
+                                status = "تم جلب \(liveModels.count) موديل."
+                            } catch {
+                                status = error.localizedDescription
+                            }
                             loadingModels = false
                         }
                     } label: {
                         HStack {
-                            Text("تحديث النماذج المتاحة من Google")
+                            Text("جلب الموديلات المتاحة")
                             if loadingModels { Spacer(); ProgressView() }
                         }
                     }
                     if !liveModels.isEmpty {
-                        ForEach(liveModels, id: \.self) { m in
+                        ForEach(liveModels.prefix(15), id: \.self) { m in
                             Button {
                                 modelInput = m
-                                store.applyModelToAllAgents(m)
-                                status = "تم اختيار وتطبيق \(m) على كل الوكلاء!"
+                                store.applyGlobalModel(m)
+                                status = "تم اختيار \(m)"
                             } label: {
                                 HStack {
-                                    Text(m).font(.caption.monospaced()).foregroundColor(store.activeTheme.text)
+                                    Text(m).font(.caption.monospaced())
                                     Spacer()
                                     if store.globalModel == m {
                                         Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
@@ -186,7 +218,7 @@ struct SettingsView: View {
                     }
                 }
 
-                // 5) Search & Audit Trail
+                // 6) Search & Audit Trail
                 Section("البحث والسجل المشترك (Audit Trail)") {
                     Toggle("تفعيل بحث Google افتراضياً", isOn: $store.globalWebSearch)
                         .tint(store.activeTheme.accent)
