@@ -229,7 +229,7 @@ func parseRichMessage(_ raw: String) -> ParsedRichMessage {
 
     // If there is a Writing/Prompt card and no explicit follow-up buttons, provide helpful quick actions
     if actions.isEmpty && blocks.contains(where: {
-        if case .card(_, _, _, let isCode) = $0 { return !isCode }
+        if case .card(_, _, _, _, let isCode) = $0 { return !isCode }
         return false
     }) {
         actions = [
