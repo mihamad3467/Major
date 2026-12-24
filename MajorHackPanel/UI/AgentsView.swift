@@ -8,45 +8,44 @@ struct AgentsView: View {
     @State private var search = ""
     @State private var selectedCategory = "الكل"
 
-    var categories: [String] {
-        ["الكل", "المفضلة"] + AgentRegistry.categories.map { $0.name }
-    }
-
-    var filteredAgents: [AgentConfig] {
-        var list = store.agents
-        if selectedCategory == "المفضلة" {
-            list = list.filter { $0.isFavorite }
-        } else if selectedCategory != "الكل" {
-            list = list.filter { $0.category == selectedCategory }
-        }
-        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty {
-            list = list.filter {
-                $0.name.localizedCaseInsensitiveContains(q) ||
-                $0.role.localizedCaseInsensitiveContains(q) ||
-                $0.category.localizedCaseInsensitiveContains(q)
+    private var categories: [String] {
+        var seen = Set<String>()
+        var list = ["الكل"]
+        for a in store.agents {
+            if !seen.contains(a.category) {
+                seen.insert(a.category)
+                list.append(a.category)
             }
         }
         return list
     }
 
+    private var filteredAgents: [AgentConfig] {
+        store.agents.filter { a in
+            let catOK = (selectedCategory == "الكل" || a.category == selectedCategory)
+            let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            let searchOK = q.isEmpty || a.name.localizedCaseInsensitiveContains(q) || a.role.localizedCaseInsensitiveContains(q) || a.skills.contains(where: { $0.localizedCaseInsensitiveContains(q) })
+            return catOK && searchOK
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
+                // Header status strip
                 HStack(spacing: 8) {
-                    CrownBrandMark(size: 18)
                     Text("\(store.agents.count) وكيل")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundColor(store.activeTheme.text)
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(store.activeTheme.accent)
                     if store.isAdminMode {
                         Text("👑 مشرف")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.yellow.opacity(0.22))
+                            .background(Color.yellow.opacity(0.2))
                             .foregroundColor(.yellow)
                             .clipShape(Capsule())
                     }
-                    let mcpCount = store.mcpServers.filter { $0.isEnabled }.count
+                    let mcpCount = store.mcpServers.filter { $0.isEnabled && !$0.tools.isEmpty }.count
                     if mcpCount > 0 {
                         Text("🔌 \(mcpCount) MCP")
                             .font(.caption2.weight(.bold))
@@ -58,64 +57,66 @@ struct AgentsView: View {
                     Spacer()
                     Text(store.globalModel)
                         .font(.caption2.monospaced())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(store.activeTheme.accent.opacity(0.18))
-                        .foregroundColor(store.activeTheme.accent)
-                        .clipShape(Capsule())
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal)
 
+                // Category filter chips
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(categories, id: \.self) { cat in
-                            Button(cat) {
+                            Button {
                                 selectedCategory = cat
                                 store.haptic(.light)
+                            } label: {
+                                Text(cat)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(selectedCategory == cat ? store.activeTheme.accent : store.activeTheme.surface)
+                                    .foregroundColor(selectedCategory == cat ? .white : store.activeTheme.text)
+                                    .clipShape(Capsule())
                             }
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(selectedCategory == cat ? store.activeTheme.accent : store.activeTheme.surface)
-                            .foregroundColor(selectedCategory == cat ? .black : store.activeTheme.text)
-                            .clipShape(Capsule())
                         }
                     }
                     .padding(.horizontal)
                 }
 
-                List {
-                    ForEach(filteredAgents) { agent in
-                        NavigationLink {
-                            AgentChatView(agentID: agent.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: agent.icon)
-                                    .font(.system(size: 18))
-                                    .foregroundColor(store.activeTheme.accent)
-                                    .frame(width: 38, height: 38)
-                                    .background(store.activeTheme.accent.opacity(0.14))
-                                    .clipShape(RoundedRectangle(cornerRadius: 11))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(agent.name).font(.headline).foregroundColor(store.activeTheme.text)
-                                        if agent.isFavorite {
-                                            Image(systemName: "star.fill").font(.caption2).foregroundColor(.yellow)
-                                        }
+                List(filteredAgents) { agent in
+                    NavigationLink(destination: AgentChatView(agentID: agent.id)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: agent.icon)
+                                .font(.title3)
+                                .foregroundColor(store.activeTheme.accent)
+                                .frame(width: 40, height: 40)
+                                .background(store.activeTheme.accent.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(agent.name).font(.headline).foregroundColor(store.activeTheme.text)
+                                    let count = store.agentHistories[agent.id]?.count ?? 0
+                                    if count > 0 {
+                                        Text("\(count)")
+                                            .font(.caption2.weight(.bold))
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(store.activeTheme.accent.opacity(0.2))
+                                            .foregroundColor(store.activeTheme.accent)
+                                            .clipShape(Capsule())
                                     }
-                                    Text(agent.role).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                    Text(agent.category).font(.caption2).foregroundColor(store.activeTheme.accent)
                                 }
+                                Text(agent.role).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                Text(agent.category).font(.caption2).foregroundColor(store.activeTheme.accent)
                             }
-                            .padding(.vertical, 3)
                         }
-                        .listRowBackground(store.activeTheme.surface)
+                        .padding(.vertical, 4)
                     }
+                    .listRowBackground(store.activeTheme.surface)
                 }
                 .scrollContentBackground(.hidden)
+                .searchable(text: $search, prompt: "ابحث في الوكلاء أو المهارات...")
             }
             .background(store.activeTheme.background.ignoresSafeArea())
-            .searchable(text: $search, prompt: "ابحث في الـ 108 وكيل...")
-            .navigationTitle("AI Agents")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("الوكلاء (MAJOR AI)")
         }
     }
 }
@@ -124,7 +125,7 @@ struct ThinkingBubble: View {
     @EnvironmentObject var store: AppStore
     let onStop: () -> Void
     @State private var dotCount = 1
-    let timer = Timer.publish(every: 0.45, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 0.45, on: .main, in: .common).autoconnect()
 
     var body: some View {
         HStack {
@@ -135,90 +136,123 @@ struct ThinkingBubble: View {
                 Text("جارِ التفكير" + String(repeating: ".", count: dotCount))
                     .font(.callout.weight(.medium))
                     .foregroundColor(store.activeTheme.text)
+                Spacer(minLength: 4)
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
+                        .font(.title3)
                         .foregroundColor(.red)
                 }
+                .accessibilityLabel("إيقاف الطلب")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(store.activeTheme.surface)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(store.activeTheme.accent.opacity(0.35), lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 14))
-            Spacer(minLength: 48)
+            .onReceive(timer) { _ in
+                dotCount = (dotCount % 3) + 1
+            }
+            Spacer(minLength: 60)
         }
-        .onReceive(timer) { _ in dotCount = (dotCount % 3) + 1 }
     }
 }
 
 struct AgentChatView: View {
     @EnvironmentObject var store: AppStore
+    @StateObject private var speaker = SpeechSpeaker()
     let agentID: String
 
     @State private var input = ""
     @State private var sending = false
     @State private var activeTask: Task<Void, Never>?
-    @State private var showConfig = false
-    @State private var showFileImporter = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var pendingAttachments: [AgentAttachment] = []
     @State private var webSearchOn = false
+    @State private var showConfig = false
+    @State private var showExport = false
+    @State private var showFileImporter = false
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var pendingAttachments: [ChatAttachment] = []
     @State private var copiedID: UUID?
-    @State private var showExportSheet = false
+    @State private var rememberedID: UUID?
 
-    private var agentIndex: Int? { store.agents.firstIndex(where: { $0.id == agentID }) }
-    private var agent: AgentConfig { agentIndex.map { store.agents[$0] } ?? AgentRegistry.allDefaults[0] }
-    private var messages: [AgentMessage] { store.agentHistories[agentID] ?? [] }
+    private var agent: AgentConfig {
+        store.agents.first(where: { $0.id == agentID }) ?? AgentRegistry.allDefaults[0]
+    }
+    private var messages: [AgentMessage] {
+        store.agentHistories[agentID] ?? []
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if messages.isEmpty && !sending {
-                            GlassCard {
-                                VStack(spacing: 8) {
-                                    Image(systemName: agent.icon).font(.largeTitle).foregroundColor(store.activeTheme.accent)
-                                    Text(agent.name).font(.title3.weight(.bold)).foregroundColor(store.activeTheme.text)
-                                    Text(agent.role).font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
-                                    Text(store.isAdminMode ? "👑 وضع المشرف مفعّل" : "👤 وضع المستخدم العادي")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundColor(store.isAdminMode ? .yellow : .secondary)
-                                    Text("اكتب /help لعرض الأوامر السريعة وأدوات MCP")
-                                        .font(.caption2)
-                                        .foregroundColor(store.activeTheme.accent)
-                                }
-                                .frame(maxWidth: .infinity)
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if messages.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: agent.icon)
+                                    .font(.largeTitle)
+                                    .foregroundColor(store.activeTheme.accent)
+                                Text(agent.name).font(.title3.weight(.bold)).foregroundColor(store.activeTheme.text)
+                                Text(agent.role).font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
+                                Text(store.isAdminMode ? "👑 وضع المشرف مفعّل" : "👤 وضع المستخدم العادي")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(store.isAdminMode ? .yellow : .secondary)
+                                Text("اكتب /help للأوامر • يدعم روابط سفاري وبطاقات البرومبت والملفات")
+                                    .font(.caption2)
+                                    .foregroundColor(store.activeTheme.accent)
+                                    .multilineTextAlignment(.center)
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
                         }
 
                         ForEach(messages) { msg in
                             HStack {
                                 if msg.role == "user" { Spacer(minLength: 36) }
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 8) {
                                     if !msg.attachmentNames.isEmpty {
                                         Text("📎 " + msg.attachmentNames.joined(separator: ", "))
                                             .font(.caption2)
                                             .foregroundColor(store.activeTheme.accent)
                                     }
-                                    Text(msg.text)
-                                        .font(.callout)
-                                        .foregroundColor(msg.role == "error" ? .red : store.activeTheme.text)
-                                        .textSelection(.enabled)
+
+                                    if msg.role == "error" {
+                                        Text(msg.text)
+                                            .font(.callout)
+                                            .foregroundColor(.red)
+                                            .textSelection(.enabled)
+                                    } else {
+                                        RichMessageView(
+                                            text: msg.text,
+                                            theme: store.activeTheme,
+                                            isAssistant: msg.role == "model",
+                                            onQuickAction: { followUp in
+                                                input = followUp
+                                                triggerSend()
+                                            },
+                                            onHaptic: {
+                                                store.haptic(.light)
+                                            }
+                                        )
+                                    }
+
                                     if !msg.sources.isEmpty {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text("المصادر:").font(.caption2.weight(.bold)).foregroundColor(.secondary)
                                             ForEach(msg.sources) { s in
                                                 if let u = URL(string: s.url) {
-                                                    Link(s.title, destination: u)
+                                                    Link(destination: u) {
+                                                        HStack(spacing: 4) {
+                                                            Image(systemName: "safari")
+                                                            Text(s.title).lineLimit(1)
+                                                        }
                                                         .font(.caption2)
                                                         .foregroundColor(store.activeTheme.accent)
-                                                        .lineLimit(1)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                    HStack(spacing: 10) {
+
+                                    HStack(spacing: 12) {
                                         if !msg.modelUsed.isEmpty {
                                             Text(msg.modelUsed).font(.caption2.monospaced()).foregroundColor(.secondary)
                                         }
@@ -231,17 +265,38 @@ struct AgentChatView: View {
                                                     if copiedID == msg.id { copiedID = nil }
                                                 }
                                             } label: {
-                                                Label(copiedID == msg.id ? "تم النسخ" : "نسخ", systemImage: copiedID == msg.id ? "checkmark" : "doc.on.doc")
+                                                Label(copiedID == msg.id ? "نُسخ" : "نسخ", systemImage: copiedID == msg.id ? "checkmark" : "doc.on.doc")
                                                     .font(.caption2)
                                                     .foregroundColor(copiedID == msg.id ? .green : store.activeTheme.accent)
+                                            }
+
+                                            Button {
+                                                speaker.toggle(id: msg.id, text: msg.text)
+                                                store.haptic(.light)
+                                            } label: {
+                                                Label(speaker.speakingID == msg.id ? "إيقاف" : "استماع", systemImage: speaker.speakingID == msg.id ? "stop.circle.fill" : "speaker.wave.2.fill")
+                                                    .font(.caption2)
+                                                    .foregroundColor(speaker.speakingID == msg.id ? .red : .secondary)
+                                            }
+
+                                            Button {
+                                                store.addSmartMemory(String(msg.text.prefix(160)))
+                                                rememberedID = msg.id
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                                    if rememberedID == msg.id { rememberedID = nil }
+                                                }
+                                            } label: {
+                                                Label(rememberedID == msg.id ? "حُفظت" : "ذاكرة", systemImage: rememberedID == msg.id ? "checkmark.circle.fill" : "brain.head.profile")
+                                                    .font(.caption2)
+                                                    .foregroundColor(rememberedID == msg.id ? .green : .secondary)
                                             }
                                         }
                                     }
                                 }
                                 .padding(12)
-                                .background(msg.role == "user" ? store.activeTheme.accent.opacity(0.26) : store.activeTheme.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                if msg.role != "user" { Spacer(minLength: 36) }
+                                .background(msg.role == "user" ? store.activeTheme.accent.opacity(0.24) : store.activeTheme.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                                if msg.role != "user" { Spacer(minLength: 20) }
                             }
                             .id(msg.id)
                         }
@@ -259,36 +314,56 @@ struct AgentChatView: View {
                     }
                 }
                 .onChange(of: sending) { isSending in
-                    if isSending { withAnimation { proxy.scrollTo("thinking_bubble", anchor: .bottom) } }
+                    if isSending {
+                        withAnimation { proxy.scrollTo("thinking_bubble", anchor: .bottom) }
+                    }
                 }
             }
 
-            // Quick Skills + Slash Command Bar
+            // Mode switcher + quick commands + skills bar
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Button {
                         webSearchOn.toggle()
                         store.haptic(.light)
                     } label: {
-                        Label(webSearchOn ? "بحث ويب: مفعل" : "بحث ويب: مغلق", systemImage: "globe")
+                        Label(webSearchOn ? "بحث ويب: مفعّل" : "بحث ويب", systemImage: "globe")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(webSearchOn ? store.activeTheme.accent.opacity(0.22) : store.activeTheme.surface)
-                            .foregroundColor(webSearchOn ? store.activeTheme.accent : .secondary)
+                            .background(webSearchOn ? store.activeTheme.accent : store.activeTheme.surface)
+                            .foregroundColor(webSearchOn ? .white : store.activeTheme.text)
                             .clipShape(Capsule())
                     }
+
+                    ForEach(AppStore.chatModes, id: \.self) { mode in
+                        Button {
+                            store.chatMode = mode
+                            store.persist()
+                            store.haptic(.light)
+                        } label: {
+                            Text(modeIcon(mode) + " " + mode)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(store.chatMode == mode ? store.activeTheme.accent.opacity(0.85) : store.activeTheme.surface)
+                                .foregroundColor(store.chatMode == mode ? .white : store.activeTheme.text)
+                                .clipShape(Capsule())
+                        }
+                    }
+
                     Button("/mcp") { input = "/mcp"; triggerSend() }
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(store.activeTheme.surface)
                         .foregroundColor(.green)
                         .clipShape(Capsule())
+
                     Button("/status") { input = "/status"; triggerSend() }
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(store.activeTheme.surface)
                         .foregroundColor(store.activeTheme.accent)
                         .clipShape(Capsule())
+
                     ForEach(agent.skills, id: \.self) { sk in
                         Button("⚡ \(sk)") {
                             input = input.isEmpty ? sk : "\(input) — \(sk)"
@@ -302,7 +377,7 @@ struct AgentChatView: View {
                     }
                 }
                 .padding(.horizontal)
-                .padding(.vertical, 4)
+                .padding(.vertical, 5)
             }
 
             if !pendingAttachments.isEmpty {
@@ -317,7 +392,7 @@ struct AgentChatView: View {
                                     Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                                 }
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(store.activeTheme.surface)
                             .clipShape(Capsule())
                         }
@@ -326,33 +401,39 @@ struct AgentChatView: View {
                 }
             }
 
+            // Composer
             HStack(spacing: 8) {
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 20))
+                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 4, matching: .images) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.title3)
                         .foregroundColor(store.activeTheme.accent)
-                        .frame(width: 34, height: 34)
                 }
                 Button { showFileImporter = true } label: {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundColor(store.activeTheme.accent)
-                        .frame(width: 34, height: 34)
                 }
-                TextField("اكتب أمرك أو /help...", text: $input, axis: .vertical)
+                TextField("اكتب أمرك لـ \(agent.name)...", text: $input, axis: .vertical)
                     .lineLimit(1...4)
-                    .padding(10)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(store.activeTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                Button(action: { sending ? cancelActiveTask() : triggerSend() }) {
-                    Image(systemName: sending ? "stop.circle.fill" : "arrow.up.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundColor(sending ? .red : store.activeTheme.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .foregroundColor(store.activeTheme.text)
+                if sending {
+                    Button(action: cancelActiveTask) {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.title2)
+                            .foregroundColor(.red)
+                    }
+                } else {
+                    Button(action: triggerSend) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title2)
+                            .foregroundColor(store.activeTheme.accent)
+                    }
                 }
-                .disabled(!sending && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingAttachments.isEmpty)
             }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding()
             .background(store.activeTheme.background)
         }
         .background(store.activeTheme.background.ignoresSafeArea())
@@ -360,92 +441,88 @@ struct AgentChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
-                if !messages.isEmpty {
-                    Button { showExportSheet = true } label: {
-                        Image(systemName: "square.and.arrow.up").foregroundColor(store.activeTheme.accent)
-                    }
-                    Button {
-                        store.clearHistory(for: agentID)
-                        store.haptic(.light)
-                    } label: {
-                        Image(systemName: "trash").foregroundColor(.secondary)
-                    }
+                Button { showExport = true } label: {
+                    Image(systemName: "square.and.arrow.up")
                 }
                 Button {
-                    if let idx = agentIndex {
-                        store.agents[idx].isFavorite.toggle()
-                        store.persist()
-                        store.haptic(.light)
-                    }
+                    speaker.stop()
+                    store.agentHistories[agentID] = []
+                    store.persist()
+                    store.haptic(.light)
                 } label: {
-                    Image(systemName: agent.isFavorite ? "star.fill" : "star")
-                        .foregroundColor(agent.isFavorite ? .yellow : store.activeTheme.accent)
+                    Image(systemName: "trash")
                 }
-                Button { showConfig = true } label: { Image(systemName: "slider.horizontal.3") }
+                Button { showConfig = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
             }
         }
         .onAppear { webSearchOn = store.globalWebSearch }
-        .onChange(of: selectedPhotoItem) { newItem in
-            guard let newItem else { return }
+        .onDisappear { speaker.stop() }
+        .onChange(of: selectedPhotos) { items in
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let att = AttachmentHelper.fromImageData(data, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg") {
-                    pendingAttachments.append(att)
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        pendingAttachments.append(AttachmentHelper.fromImageData(data, index: pendingAttachments.count + 1))
+                    }
                 }
-                selectedPhotoItem = nil
+                selectedPhotos.removeAll()
             }
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { res in
-            switch res {
-            case .success(let url):
-                do { pendingAttachments.append(try AttachmentHelper.fromFileURL(url)) }
-                catch {
-                    var hist = messages
-                    hist.append(AgentMessage(role: "error", text: "خطأ قراءة الملف: \(error.localizedDescription)"))
-                    store.agentHistories[agentID] = hist
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.data, .content, .pdf, .plainText, .zip], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                for u in urls {
+                    pendingAttachments.append(AttachmentHelper.fromFileURL(u))
                 }
-            case .failure(let err):
-                var hist = messages
-                hist.append(AgentMessage(role: "error", text: err.localizedDescription))
-                store.agentHistories[agentID] = hist
             }
         }
         .sheet(isPresented: $showConfig) {
-            if let idx = agentIndex {
-                AgentConfigSheet(agent: $store.agents[idx]) { store.persist() }
-            }
+            AgentConfigSheet(agentID: agentID)
         }
-        .sheet(isPresented: $showExportSheet) {
+        .sheet(isPresented: $showExport) {
             NavigationStack {
                 ScrollView {
                     Text(store.exportChatText(for: agentID))
                         .font(.caption.monospaced())
-                        .padding()
                         .textSelection(.enabled)
+                        .padding()
                 }
                 .navigationTitle("تصدير المحادثة")
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("نسخ الكل") {
                             UIPasteboard.general.string = store.exportChatText(for: agentID)
-                            store.haptic(.medium)
-                            showExportSheet = false
+                            store.haptic(.light)
                         }
+                    }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("إغلاق") { showExport = false }
                     }
                 }
             }
         }
     }
 
+    private func modeIcon(_ mode: String) -> String {
+        switch mode {
+        case "بحث عميق": return "🔬"
+        case "وضع الدراسة": return "📚"
+        case "تحليل بيانات": return "📊"
+        case "برومبت": return "✍️"
+        default: return "💬"
+        }
+    }
+
+    private func triggerSend() {
+        activeTask?.cancel()
+        activeTask = Task { await send() }
+    }
+
     private func cancelActiveTask() {
         activeTask?.cancel()
         activeTask = nil
         sending = false
-        store.recordAudit("تم إيقاف المهمة (Kill Switch) في \(agent.name)")
-    }
-
-    private func triggerSend() {
-        activeTask = Task { await send() }
+        store.haptic(.light)
     }
 
     private func send() async {
@@ -462,7 +539,6 @@ struct AgentChatView: View {
         store.agentHistories[agentID] = hist
         store.persist()
 
-        // 1) Local instant slash commands (/help, /status, /mcp, /base64, /sha256, /diff)
         if let localOut = store.handleLocalSlashCommand(prompt) {
             hist.append(AgentMessage(role: "model", text: localOut, modelUsed: "local-tool"))
             store.agentHistories[agentID] = hist
@@ -472,7 +548,6 @@ struct AgentChatView: View {
 
         sending = true
 
-        // 2) Real MCP Tool Execution: /call <tool_name> <json_args>
         if prompt.lowercased().hasPrefix("/call ") {
             let rest = String(prompt.dropFirst(6)).trimmingCharacters(in: .whitespaces)
             let pieces = rest.split(separator: " ", maxSplits: 1).map(String.init)
@@ -488,7 +563,6 @@ struct AgentChatView: View {
             return
         }
 
-        // 3) Real Gemini API Call
         let start = Date()
         do {
             let roleAwareAgent = store.agentWithIdentity(agent)
@@ -518,26 +592,47 @@ struct AgentChatView: View {
 }
 
 struct AgentConfigSheet: View {
-    @Binding var agent: AgentConfig
-    let onSave: () -> Void
-    @Environment(\.dismiss) var dismiss
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let agentID: String
+
+    @State private var model = ""
+    @State private var instruction = ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("النموذج (مستقل لهذا الوكيل)") {
-                    TextField("gemini-3.5-flash-lite", text: $agent.model)
+                Section("الموديل الخاص بهذا الوكيل") {
+                    TextField("gemini-3.5-flash-lite", text: $model)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
-                    Stepper("Temperature: \(agent.temperature, specifier: "%.1f")", value: $agent.temperature, in: 0.0...2.0, step: 0.1)
-                    Stepper("Max Tokens: \(agent.maxTokens)", value: $agent.maxTokens, in: 256...8192, step: 256)
                 }
-                Section("تعليمات التخصص (System Instruction)") {
-                    TextEditor(text: $agent.systemInstruction).frame(minHeight: 160)
+                Section("تعليمات النظام (System Instruction)") {
+                    TextEditor(text: $instruction).frame(minHeight: 160)
                 }
             }
-            .navigationTitle(agent.name)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("حفظ") { onSave(); dismiss() } } }
+            .navigationTitle("إعداد الوكيل")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("حفظ") {
+                        if let i = store.agents.firstIndex(where: { $0.id == agentID }) {
+                            store.agents[i].model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.agents[i].systemInstruction = instruction
+                            store.persist()
+                        }
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") { dismiss() }
+                }
+            }
+            .onAppear {
+                if let a = store.agents.first(where: { $0.id == agentID }) {
+                    model = a.model
+                    instruction = a.systemInstruction
+                }
+            }
         }
     }
 }
