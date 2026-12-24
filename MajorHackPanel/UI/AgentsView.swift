@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
@@ -169,7 +170,7 @@ struct AgentChatView: View {
     @State private var showExport = false
     @State private var showFileImporter = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
-    @State private var pendingAttachments: [ChatAttachment] = []
+    @State private var pendingAttachments: [AgentAttachment] = []
     @State private var copiedID: UUID?
     @State private var rememberedID: UUID?
 
@@ -205,99 +206,39 @@ struct AgentChatView: View {
                         }
 
                         ForEach(messages) { msg in
-                            HStack {
-                                if msg.role == "user" { Spacer(minLength: 36) }
-                                VStack(alignment: .leading, spacing: 8) {
-                                    if !msg.attachmentNames.isEmpty {
-                                        Text("📎 " + msg.attachmentNames.joined(separator: ", "))
-                                            .font(.caption2)
-                                            .foregroundColor(store.activeTheme.accent)
+                            MessageRowView(
+                                msg: msg,
+                                theme: store.activeTheme,
+                                isCopied: copiedID == msg.id,
+                                isSpeaking: speaker.speakingID == msg.id,
+                                isRemembered: rememberedID == msg.id,
+                                onQuickAction: { followUp in
+                                    input = followUp
+                                    triggerSend()
+                                },
+                                onCopy: {
+                                    UIPasteboard.general.string = msg.text
+                                    copiedID = msg.id
+                                    store.haptic(.light)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        if copiedID == msg.id { copiedID = nil }
                                     }
-
-                                    if msg.role == "error" {
-                                        Text(msg.text)
-                                            .font(.callout)
-                                            .foregroundColor(.red)
-                                            .textSelection(.enabled)
-                                    } else {
-                                        RichMessageView(
-                                            text: msg.text,
-                                            theme: store.activeTheme,
-                                            isAssistant: msg.role == "model",
-                                            onQuickAction: { followUp in
-                                                input = followUp
-                                                triggerSend()
-                                            },
-                                            onHaptic: {
-                                                store.haptic(.light)
-                                            }
-                                        )
+                                },
+                                onSpeak: {
+                                    speaker.toggle(id: msg.id, text: msg.text)
+                                    store.haptic(.light)
+                                },
+                                onRemember: {
+                                    store.addSmartMemory(String(msg.text.prefix(160)))
+                                    rememberedID = msg.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        if rememberedID == msg.id { rememberedID = nil }
                                     }
-
-                                    if !msg.sources.isEmpty {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("المصادر:").font(.caption2.weight(.bold)).foregroundColor(.secondary)
-                                            ForEach(msg.sources) { s in
-                                                if let u = URL(string: s.url) {
-                                                    Link(destination: u) {
-                                                        HStack(spacing: 4) {
-                                                            Image(systemName: "safari")
-                                                            Text(s.title).lineLimit(1)
-                                                        }
-                                                        .font(.caption2)
-                                                        .foregroundColor(store.activeTheme.accent)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    HStack(spacing: 12) {
-                                        if !msg.modelUsed.isEmpty {
-                                            Text(msg.modelUsed).font(.caption2.monospaced()).foregroundColor(.secondary)
-                                        }
-                                        if msg.role == "model" {
-                                            Button {
-                                                UIPasteboard.general.string = msg.text
-                                                copiedID = msg.id
-                                                store.haptic(.light)
-                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                                    if copiedID == msg.id { copiedID = nil }
-                                                }
-                                            } label: {
-                                                Label(copiedID == msg.id ? "نُسخ" : "نسخ", systemImage: copiedID == msg.id ? "checkmark" : "doc.on.doc")
-                                                    .font(.caption2)
-                                                    .foregroundColor(copiedID == msg.id ? .green : store.activeTheme.accent)
-                                            }
-
-                                            Button {
-                                                speaker.toggle(id: msg.id, text: msg.text)
-                                                store.haptic(.light)
-                                            } label: {
-                                                Label(speaker.speakingID == msg.id ? "إيقاف" : "استماع", systemImage: speaker.speakingID == msg.id ? "stop.circle.fill" : "speaker.wave.2.fill")
-                                                    .font(.caption2)
-                                                    .foregroundColor(speaker.speakingID == msg.id ? .red : .secondary)
-                                            }
-
-                                            Button {
-                                                store.addSmartMemory(String(msg.text.prefix(160)))
-                                                rememberedID = msg.id
-                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                                    if rememberedID == msg.id { rememberedID = nil }
-                                                }
-                                            } label: {
-                                                Label(rememberedID == msg.id ? "حُفظت" : "ذاكرة", systemImage: rememberedID == msg.id ? "checkmark.circle.fill" : "brain.head.profile")
-                                                    .font(.caption2)
-                                                    .foregroundColor(rememberedID == msg.id ? .green : .secondary)
-                                            }
-                                        }
-                                    }
+                                },
+                                onHaptic: {
+                                    store.haptic(.light)
                                 }
-                                .padding(12)
-                                .background(msg.role == "user" ? store.activeTheme.accent.opacity(0.24) : store.activeTheme.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
-                                if msg.role != "user" { Spacer(minLength: 20) }
-                            }
+                            )
                             .id(msg.id)
                         }
 
@@ -463,7 +404,7 @@ struct AgentChatView: View {
             Task {
                 for item in items {
                     if let data = try? await item.loadTransferable(type: Data.self) {
-                        pendingAttachments.append(AttachmentHelper.fromImageData(data, index: pendingAttachments.count + 1))
+                        if let att = AttachmentHelper.fromImageData(data, name: "image_\(pendingAttachments.count + 1).jpg") { pendingAttachments.append(att) }
                     }
                 }
                 selectedPhotos.removeAll()
@@ -472,7 +413,7 @@ struct AgentChatView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.data, .content, .pdf, .plainText, .zip], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 for u in urls {
-                    pendingAttachments.append(AttachmentHelper.fromFileURL(u))
+                    if let att = try? AttachmentHelper.fromFileURL(u) { pendingAttachments.append(att) }
                 }
             }
         }
@@ -633,6 +574,92 @@ struct AgentConfigSheet: View {
                     instruction = a.systemInstruction
                 }
             }
+        }
+    }
+}
+
+struct MessageRowView: View {
+    let msg: AgentMessage
+    let theme: MajorTheme
+    let isCopied: Bool
+    let isSpeaking: Bool
+    let isRemembered: Bool
+    let onQuickAction: (String) -> Void
+    let onCopy: () -> Void
+    let onSpeak: () -> Void
+    let onRemember: () -> Void
+    let onHaptic: () -> Void
+
+    var body: some View {
+        HStack {
+            if msg.role == "user" { Spacer(minLength: 36) }
+            VStack(alignment: .leading, spacing: 8) {
+                if !msg.attachmentNames.isEmpty {
+                    Text("📎 " + msg.attachmentNames.joined(separator: ", "))
+                        .font(.caption2)
+                        .foregroundColor(theme.accent)
+                }
+
+                if msg.role == "error" {
+                    Text(msg.text)
+                        .font(.callout)
+                        .foregroundColor(.red)
+                        .textSelection(.enabled)
+                } else {
+                    RichMessageView(
+                        text: msg.text,
+                        theme: theme,
+                        isAssistant: msg.role == "model",
+                        onQuickAction: onQuickAction,
+                        onHaptic: onHaptic
+                    )
+                }
+
+                if !msg.sources.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("المصادر:").font(.caption2.weight(.bold)).foregroundColor(.secondary)
+                        ForEach(msg.sources) { s in
+                            if let u = URL(string: s.url) {
+                                Link(destination: u) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "safari")
+                                        Text(s.title).lineLimit(1)
+                                    }
+                                    .font(.caption2)
+                                    .foregroundColor(theme.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    if !msg.modelUsed.isEmpty {
+                        Text(msg.modelUsed).font(.caption2.monospaced()).foregroundColor(.secondary)
+                    }
+                    if msg.role == "model" {
+                        Button(action: onCopy) {
+                            Label(isCopied ? "نُسخ" : "نسخ", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                                .font(.caption2)
+                                .foregroundColor(isCopied ? .green : theme.accent)
+                        }
+                        Button(action: onSpeak) {
+                            Label(isSpeaking ? "إيقاف" : "استماع", systemImage: isSpeaking ? "stop.circle.fill" : "speaker.wave.2.fill")
+                                .font(.caption2)
+                                .foregroundColor(isSpeaking ? .red : .secondary)
+                        }
+                        Button(action: onRemember) {
+                            Label(isRemembered ? "حُفظت" : "ذاكرة", systemImage: isRemembered ? "checkmark.circle.fill" : "brain.head.profile")
+                                .font(.caption2)
+                                .foregroundColor(isRemembered ? .green : .secondary)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(msg.role == "user" ? theme.accent.opacity(0.24) : theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            if msg.role != "user" { Spacer(minLength: 20) }
         }
     }
 }
